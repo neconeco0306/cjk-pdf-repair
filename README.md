@@ -2,8 +2,6 @@
 
 Makes the text of older Japanese, Chinese and Korean PDFs readable for programs that lose it.
 
-> **Being checked.** The first version, online for about 20 minutes on 2026-12-28, broke files for pypdf, pdfminer.six, pdfplumber and MarkItDown. This version uses another method.
-
 Many such PDFs name a character map (`90ms-RKSJ-H`, `GBK-EUC-H`, `KSCms-UHC-H`, ...) but do not include it. A PDF reader without that map drops the text or returns other characters, usually without an error.
 
 This tool rewrites the text in those PDFs so that no such map is needed.
@@ -47,6 +45,8 @@ It needs only [pypdf](https://github.com/py-pdf/pypdf). There is no OCR, no AI m
 
 In 72 of the 74 files the text was identical to what pdf.js reads with its own map files. In the other two, only the kind of dash or wave dash differed. Drawn by macOS, the first 4 pages of every file (151 pages) were identical before and after, pixel by pixel.
 
+**On screen.** Apps that show PDFs with pdf.js, but without its map files, leave these characters blank on the page too. I made four PDFs (XeLaTeX with Fandol fonts, dvipdfmx with embedded HaranoAji fonts and with fonts that are not embedded, and ReportLab) and drew them in Chrome with pdf.js 5.4.296. Without the map files, only the Latin text and digits appeared. The repaired copies, still without the map files, looked the same as the originals with them, pixel by pixel. `check/` has the test.
+
 **In search.** I turned 1,129 paragraphs from [JSQuAD](https://github.com/yahoojapan/JGLUE) into one-page PDFs, and read 112 of them with a reader that loses the text. A simple keyword search then never had the right document in its top 5, for 429 questions about those 112. It never came back empty either: it always returned other documents. After the repair the rate was 66.7%, the same as with undamaged text.
 
 ## What it does to the file
@@ -69,7 +69,9 @@ In 72 of the 74 files the text was identical to what pdf.js reads with its own m
 
 `cmaps.zip` holds unmodified files from Adobe's [cmap-resources](https://github.com/adobe-type-tools/cmap-resources) and [mapping-resources-pdf](https://github.com/adobe-type-tools/mapping-resources-pdf), under their BSD license, which is included. `build_data.py` builds it. The rest is MIT licensed.
 
-`python3 test/test.py` runs the tests. Written with an AI assistant (Claude).
+`python3 test/test.py` runs the tests. The first version, online for about 20 minutes on 2026-12-28, used another method that broke files for pypdf, pdfminer.six, pdfplumber and MarkItDown. If you have it, please download the tool again.
+
+Written with an AI assistant (Claude).
 
 ---
 
