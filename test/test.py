@@ -4,49 +4,80 @@ import cjk_pdf_repair as c
 from pypdf import PdfReader, PdfWriter
 
 
-def read_map(raw):
-    """A second, separate reader for ToUnicode maps: {code: text}"""
-    out = {}
-    for block in re.findall(rb"beginbfrange(.*?)endbfrange", raw, re.S):
-        for lo, hi, u in re.findall(rb"<(\w+)> <(\w+)> <(\w+)>", block):
-            assert lo[:-2] == hi[:-2]; u = bytes.fromhex(u.decode())
-            for i in range(int(hi, 16)-int(lo, 16)+1): out[(int(lo, 16)+i).to_bytes(len(lo)//2, "big")] = (u[:-1] + bytes([u[-1]+i])).decode("utf-16-be")
-    return out
+J = lambda t: t.encode("cp932")
+FONT = b"<</Type/Font/Subtype/Type0/BaseFont/MS-Gothic/Encoding/90ms-RKSJ-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/MS-Gothic/CIDSystemInfo<</Registry(Adobe)/Ordering(Japan1)/Supplement 2>>/DW 1000>>]>>"
+
+
+def pdf(content, extra=b"", more=(), page=b""):
+    """A one-page PDF: 5 is the font, `more` starts at 6"""
+    stream = lambda d, b: b"<<%s/Length %d>>stream\n%s\nendstream" % (d, len(b), b)
+    objs = [b"<</Type/Catalog/Pages 2 0 R%s>>" % extra, b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>%s>>>>" % page, stream(b"", content), FONT]
+    objs += [o if isinstance(o, bytes) else stream(*o) for o in more]; out, at = b"%PDF-1.5\n", []
+    for n, o in enumerate(objs, 1): at.append(len(out)); out += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    return io.BytesIO(out + b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs)+1) + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objs)+1, len(out)))
+
+
+def fixed(src):
+    """(reader, contents of page 1, {glyph number in hex: text})"""
+    dst = io.BytesIO(); c.repair(src, dst); r = PdfReader(dst); f = r.pages[0]["/Resources"]["/Font"]["/F1"]; assert f["/Encoding"] == "/Identity-H"
+    return r, r.pages[0]["/Contents"].get_data(), {k.hex(): v.decode("utf-16-be") for k, v in c.read_to_unicode(f["/ToUnicode"].get_data()).items()}
+
+
+def shown(content, m): return ["".join(m[h[i:i+4]] for i in range(0, len(h), 4)) for h in re.findall(r"<([0-9a-f]+)>", content.decode("latin-1"))]
 
 
 class T(unittest.TestCase):
-    def test_tables_against_python_codecs(self):
-        for name, codec, text in (("90ms-RKSJ-H", "cp932", "請求書 逢芦飴 髙﨑① ～ ｱｲｳ"), ("EUC-H", "euc_jp", "請求書 逢"), ("GBK-EUC-V", "gbk", "发票 合计"), ("ETen-B5-H", "big5", "發票 有限公司"), ("KSCms-UHC-H", "cp949", "청구서 똠"),
-                                  ("UniJIS-UTF16-H", "utf-16-be", "請求書 𠮟"), ("UniGB-UCS2-V", "utf-16-be", "发票")):
-            m = read_map(c.to_unicode(name))
-            for ch in text: self.assertEqual(m.get(ch.encode(codec)), ch, name)
-        self.assertEqual(read_map(c.to_unicode("90ms-RKSJ-H"))[b"\\"], "¥")
-        self.assertEqual(read_map(c.to_unicode("H"))["請".encode("euc_jp").translate(bytes(i & 127 for i in range(256)))], "請")
+    def test_tables(self):
+        for name, codec, text in (("90ms-RKSJ-H", "cp932", "請求書 逢芦飴 髙﨑① ～ ｱｲｳ"), ("EUC-H", "euc_jp", "請求書 逢"), ("GBK-EUC-V", "gbk", "发票 合计"), ("ETen-B5-H", "big5", "發票 有限公司"), ("KSCms-UHC-H", "cp949", "청구서 똠")):
+            for ch in text: self.assertEqual(c.by_codec(name, ch.encode(codec)).decode("utf-16-be"), ch); self.assertIn(ch.encode(codec), c.cmap(name)[1])
+        self.assertEqual(c.by_codec("90ms-RKSJ-H", b"\\").decode("utf-16-be"), "¥")
+        for order in c.ORDERINGS:
+            for cid, u in c.cid_to_unicode(order).items(): self.assertNotRegex(u.decode("utf-16-be", "replace"), "[\u2000-\u200f\ufe00-\ufe0f\U000e0100-\U000e01ef]", (order, cid))
 
-    def test_no_invisible_characters(self):
-        for name in [n for n in c.data() if not n.startswith("Adobe")] + list(c.ORDERINGS):
-            if name.startswith("Uni"): continue
-            for code, s in read_map(c.to_unicode(name)).items(): self.assertNotRegex(s, "[\u2000-\u200f\ufe00-\ufe0f\U000e0100-\U000e01ef]", (name, code))
-
-    def test_every_map_is_the_same_after_writing(self):
+    def test_every_character_map_can_be_read(self):
         for name in c.data():
-            if name.startswith("Adobe"): continue
-            spaces, codes, _ = c.cmap(name); raw = c.embedded(name); back = {}
-            for lo, hi, cid in re.findall(rb"<(\w+)> <(\w+)> (\d+)", raw.split(b"endcodespacerange")[1]):
-                for i in range(int(hi, 16)-int(lo, 16)+1): back[(int(lo, 16)+i).to_bytes(len(lo)//2, "big")] = int(cid)+i
-            self.assertEqual(back, codes, name); self.assertTrue(spaces, name)
+            if not name.startswith("Adobe"): spaces, codes, order = c.cmap(name); self.assertTrue(spaces and len(codes) > 90 and order in c.ORDERINGS, name)
 
-    def test_repair(self):
-        src, dst = os.path.join(H, "ja-90ms-RKSJ-H.pdf"), io.BytesIO(); self.assertEqual(c.repair(src, dst), {("MS-Gothic", "90ms-RKSJ-H")})
-        with open(src, "rb") as f: self.assertTrue(dst.getvalue().startswith(f.read()))       # the original bytes stay as they are
-        font = PdfReader(dst).pages[0]["/Resources"]["/Font"]["/F1"]; self.assertEqual(font["/Encoding"]["/CMapName"], "/90ms-RKSJ-H")
-        self.assertEqual(read_map(font["/ToUnicode"].get_data())["請".encode("cp932")], "請")
-        self.assertEqual(c.repair(dst), set())                                             # a second run finds nothing to do
+    def test_operators(self):
+        text = J("表示 A"); esc = text.replace(b"\\", b"\\\\")                       # the second byte of 表 is a backslash
+        r, got, m = fixed(pdf(b"q BT /F1 10 Tf (" + esc + b") Tj [(" + esc + b") -120 <" + J("合計").hex().encode() + b">] TJ T* (" + J("金額") + b") ' 2 0 (" + J("株") + b") \" ET Q\n0 0 5 5 re f"))
+        self.assertEqual(shown(got, m), ["表示 A", "表示 A", "合計", "金額", "株"]); self.assertIn(b"-120", got); self.assertIn(b"T* [", got); self.assertIn(b"2 Tw 0 Tc T* [", got); self.assertTrue(got.endswith(b"\n0 0 5 5 re f"))
 
-    def test_leaves_other_files_alone(self):
-        dst = io.BytesIO(); self.assertEqual(c.repair(os.path.join(H, "control.pdf"), dst), set()); self.assertEqual(dst.getvalue(), b"")
+    def test_word_spacing_becomes_a_shift(self):
+        _, got, m = fixed(pdf(b"BT /F1 10 Tf 5 Tw (" + J("合 計") + b") Tj ET")); self.assertIn(b"-500.0000", got); self.assertEqual("".join(shown(got, m)), "合 計")
+        _, got, _ = fixed(pdf(b"BT /F1 10 Tf 5 Tw (" + J("合　計") + b") Tj ET")); self.assertNotIn(b"-500", got)   # not for the wide space
+
+    def test_inline_image_and_comment_stay(self):
+        img = b"BI /W 2 /H 2 /BPC 8 /CS /G ID (\x81) Tj \xff EI"
+        _, got, m = fixed(pdf(b"% (note) Tj\n" + img + b" BT /F1 9 Tf (" + J("計") + b") Tj ET")); self.assertTrue(got.startswith(b"% (note) Tj\n" + img)); self.assertEqual(shown(got, m), ["計"])
+
+    def test_forms(self):
+        form = (b"/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</Font<</G 5 0 R>>>>", b"BT /G 9 Tf (" + J("印") + b") Tj ET")
+        r, got, m = fixed(pdf(b"/X Do /X Do BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[form], page=b"/XObject<</X 6 0 R>>")); x = r.pages[0]["/Resources"]["/XObject"]["/X"].get_data()
+        self.assertEqual((shown(x, m), shown(got, m)), (["印"], ["計"]))
+        src = pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[form]).getvalue().replace(b"/Contents 4 0 R", b"/Annots[<</Type/Annot/Subtype/Stamp/Rect[0 0 9 9]/AP<</N 6 0 R>>>>]/Contents 4 0 R")
+        r, _, m = fixed(io.BytesIO(src)); self.assertEqual(shown(r.pages[0]["/Annots"][0]["/AP"]["/N"].get_data(), m), ["印"])
+
+    def test_contents_in_two_parts(self):
+        src = pdf(b"BT /F1 9 Tf (" + J("計") + b")", more=[(b"", b"Tj (" + J("印") + b") Tj ET")]).getvalue().replace(b"/Contents 4 0 R", b"/Contents[4 0 R 6 0 R]")
+        _, got, m = fixed(io.BytesIO(src)); self.assertEqual(shown(got, m), ["計", "印"])
+
+    def test_existing_to_unicode_wins(self):
+        tu = (b"", b"begincmap 1 begincodespacerange <00> <FFFF> endcodespacerange 1 beginbfchar <" + J("計").hex().encode() + b"> <0041> endbfchar endcmap"); src = pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[tu])
+        src = io.BytesIO(src.getvalue().replace(b"/Encoding/90ms-RKSJ-H", b"/ToUnicode 6 0 R/Encoding/90ms-RKSJ-H")); _, got, m = fixed(src); self.assertEqual(shown(got, m), ["A"])
+
+    def test_form_fields_keep_their_font(self):
+        r, got, m = fixed(pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj ET", b"/AcroForm<</Fields[]/DR<</Font<</F1 5 0 R>>>>>>")); self.assertEqual(shown(got, m), ["計"])
+        self.assertEqual(r.trailer["/Root"]["/AcroForm"]["/DR"]["/Font"]["/F1"]["/Encoding"], "/90ms-RKSJ-H")
+
+    def test_refused(self):
         w = PdfWriter(); w.add_blank_page(9, 9); w.encrypt("x", algorithm="RC4-128"); b = io.BytesIO(); w.write(b)
-        with self.assertRaises(ValueError): c.repair(b)
+        with self.assertRaises(c.Unsupported): c.repair(b)
+
+    def test_files(self):
+        src, dst = os.path.join(H, "ja-90ms-RKSJ-H.pdf"), io.BytesIO(); self.assertEqual(c.repair(src, dst), {("MS-Gothic", "90ms-RKSJ-H")}); self.assertIn("請求書 合計金額 株式会社", PdfReader(dst).pages[0].extract_text())
+        self.assertEqual(c.repair(dst), set())                                             # a second run finds nothing to do
+        out = io.BytesIO(); self.assertEqual(c.repair(os.path.join(H, "control.pdf"), out), set()); self.assertEqual(out.getvalue(), b"")
 
 
 unittest.main()
