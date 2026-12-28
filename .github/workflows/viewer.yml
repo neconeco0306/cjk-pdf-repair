@@ -20,8 +20,8 @@ jobs:
           cd check && npm init -y > /dev/null && npm install --ignore-scripts --no-audit --no-fund pdfjs-dist@5.4.296 puppeteer-core
           python make.py
           for f in *.pdf; do pdffonts $f; done
-          for f in fandol harano reportlab; do python ../cjk_pdf_repair.py $f.pdf $f-repaired.pdf; done
-          for f in fandol harano reportlab; do for x in "" -repaired; do pdftoppm -r 80 -png -singlefile $f$x.pdf poppler-$f$x; done; cmp poppler-$f.png poppler-$f-repaired.png && echo "$f: Poppler draws the same"; done
+          for f in fandol harano ryumin reportlab; do python ../cjk_pdf_repair.py $f.pdf $f-repaired.pdf; done
+          for f in fandol harano ryumin reportlab; do for x in "" -repaired; do pdftoppm -r 80 -png -singlefile $f$x.pdf poppler-$f$x; done; cmp poppler-$f.png poppler-$f-repaired.png && echo "$f: Poppler draws the same"; done
           node view.mjs
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
