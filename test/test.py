@@ -62,6 +62,18 @@ class T(unittest.TestCase):
         src = pdf(b"BT /F1 9 Tf (" + J("計") + b")", more=[(b"", b"Tj (" + J("印") + b") Tj ET")]).getvalue().replace(b"/Contents 4 0 R", b"/Contents[4 0 R 6 0 R]")
         _, got, m = fixed(io.BytesIO(src)); self.assertEqual(shown(got, m), ["計", "印"])
 
+    def test_a_bracket_in_a_string(self):
+        for arr in (b"[(" + J("計") + b") -100 ([) 50 (" + J("印") + b")]", b"[(" + J("計") + b")<5b>(" + J("印") + b")]"):
+            _, got, m = fixed(pdf(b"BT /F1 9 Tf " + arr + b" TJ ET")); self.assertEqual(shown(got, m), ["計", "[", "印"]); self.assertEqual(got.count(b"["), 1)
+
+    def test_fonts_that_are_reached_in_other_ways(self):
+        text = b"BT /F1 9 Tf (" + J("計") + b") Tj ET"; head = b"/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</ProcSet[/PDF]>>"
+        with self.assertRaises(c.Unsupported): c.repair(pdf(text + b" /X Do", more=[(head, text)], page=b"/XObject<</X 6 0 R>>"))      # the form has no font list, the page has
+        two = pdf(text, more=[b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 7 0 R/Resources<</ExtGState<</G<</Font[5 0 R 9]>>>>>>>>", (b"", b"/G gs BT (" + J("計") + b") Tj ET")]).getvalue()
+        with self.assertRaises(c.Unsupported): c.repair(io.BytesIO(two.replace(b"/Kids[3 0 R]/Count 1", b"/Kids[3 0 R 6 0 R]/Count 2")))
+        ap = pdf(text, more=[(b"/BBox[0 0 9 9]/Resources<</Font<</G 5 0 R>>>>", text.replace(b"F1", b"G"))]).getvalue().replace(b"/Contents 4 0 R", b"/Annots[<</Type/Annot/Subtype/Stamp/Rect[0 0 9 9]/AP<</N 6 0 R>>>>]/Contents 4 0 R")
+        r, _, m = fixed(io.BytesIO(ap)); self.assertEqual(shown(r.pages[0]["/Annots"][0]["/AP"]["/N"].get_data(), m), ["計"])      # an appearance without /Subtype
+
     def test_no_space_before_the_string(self):
         _, got, m = fixed(pdf(b"BT 20 TL /F1 9 Tf 5 20 Td(" + J("計") + b")'(" + J("印") + b")'(" + J("合") + b")Tj ET")); self.assertEqual(shown(got, m), ["計", "印", "合"]); self.assertNotIn(b"TdT", got); self.assertNotIn(b"TJT", got)
 

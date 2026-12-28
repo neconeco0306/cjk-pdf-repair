@@ -37,15 +37,15 @@ It needs only [pypdf](https://github.com/py-pdf/pypdf). There is no OCR, no AI m
 | pypdfium2 without a CJK font | 15 | 15, not the vertical one |
 | pdfminer.six, pdfplumber, PyMuPDF, MarkItDown, docling-parse, PDFBox, PdfPig, pdf.js with map files, unpdf with `pdfjs-dist` | 16 | 16 |
 
-**On real files.** 98 different PDFs on one Japanese user's Mac name such a map. 73 were repaired, 14 were refused (13 are encrypted), and 11 name a map but never use it. Read with pdf.js 6.5.438, up to 12 pages each:
+**On real files.** 98 different PDFs on one Japanese user's Mac name such a map. 74 were repaired, 13 were refused because they are encrypted, and 11 name a map but never use it. Read with pdf.js 6.5.438, up to 12 pages each:
 
 | | Characters, spaces not counted |
 |---|---|
-| Default settings | 119,457 |
-| Default settings, after the repair | 214,674 |
-| With pdf.js's own map files, for comparison | 214,674 |
+| Default settings | 121,092 |
+| Default settings, after the repair | 216,309 |
+| With pdf.js's own map files, for comparison | 216,309 |
 
-In 71 of the 73 files the text was identical to what pdf.js reads with its own map files. In the other two, only the kind of dash or wave dash differed. Drawn by macOS, the first 4 pages of every file (147 pages) were identical before and after, pixel by pixel.
+In 72 of the 74 files the text was identical to what pdf.js reads with its own map files. In the other two, only the kind of dash or wave dash differed. Drawn by macOS, the first 4 pages of every file (151 pages) were identical before and after, pixel by pixel.
 
 **In search.** I turned 1,129 paragraphs from [JSQuAD](https://github.com/yahoojapan/JGLUE) into one-page PDFs, and read 112 of them with a reader that loses the text. A simple keyword search then never had the right document in its top 5, for 429 questions about those 112. It never came back empty either: it always returned other documents. After the repair the rate was 66.7%, the same as with undamaged text.
 

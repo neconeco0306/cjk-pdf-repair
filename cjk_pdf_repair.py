@@ -204,9 +204,11 @@ def after_image(b, i, head):
             else: bits = int(get(b"BPC", b"BitsPerComponent")) * (1 if cs[:1] == b"[" else {b"/G": 1, b"/DeviceGray": 1, b"/RGB": 3, b"/DeviceRGB": 3, b"/CMYK": 4, b"/DeviceCMYK": 4}[cs])
             end = i + h*((w*bits+7)//8)
         elif first in ("Fl", "FlateDecode"):
-            z = zlib.decompressobj(); left = b[i:]
-            while left and not z.eof: z.decompress(left, 1 << 20); left = z.unconsumed_tail
-            if z.eof: end = len(b) - len(z.unused_data)
+            z = zlib.decompressobj(); at = i
+            while at < len(b) and not z.eof:
+                left = b[at:at+4096]; at += len(left)
+                while left and not z.eof: z.decompress(left, 1 << 20); left = z.unconsumed_tail
+            if z.eof: end = at - len(z.unused_data)
         elif first in ("AHx", "ASCIIHexDecode"): end = b.index(b">", i) + 1
         elif first in ("A85", "ASCII85Decode"): end = b.index(b"~>", i) + 2
         elif first in ("RL", "RunLengthDecode"):
@@ -227,8 +229,8 @@ class Repair:
     def __init__(self, reader):
         self.w = PdfWriter(clone_from=reader); self.fonts, self.seen, self.dicts = {}, {}, {}
         for o in list(self.w._objects):
-            for f in type0_fonts(o):
-                if needs_repair(f): self.fonts[id(f)] = Font(f)
+            for f in inner(o):
+                if f.get("/Subtype") == "/Type0" and "/DescendantFonts" in f and needs_repair(f): self.fonts[id(f)] = Font(f)
 
     def run(self):
         if not self.fonts: return set()
@@ -238,13 +240,13 @@ class Repair:
             if isinstance(c, ArrayObject):                 # a string and its operator may be in different parts, so join them
                 one = StreamObject(); one.set_data(b"\n".join(x.get_object().get_data() for x in c if isinstance(x.get_object(), StreamObject))); c = one.flate_encode(); page[NameObject("/Contents")] = self.w._add_object(c)
             self.stream(c, res, State())
-        for o in list(self.w._objects):                    # forms, patterns and annotations that no page draws by name
-            if not isinstance(o, DictionaryObject): continue
-            if isinstance(o, StreamObject) and id(o) not in self.seen and (o.get("/Subtype") == "/Form" or "/PatternType" in o):
-                if "/Resources" in o:
-                    if self.touches(o["/Resources"]): self.stream(o, o["/Resources"], State(called=True))
-                elif b"Tf" in o.get_data(): raise Unsupported("a drawing without its own font list")
-            elif o.get("/Subtype") == "/Type3" and self.uses(o.get("/Resources")): raise Unsupported("a Type 3 font that uses such a font")
+        every = [d for o in self.w._objects for d in inner(o)]; looks = set()
+        for d in every:
+            for a in d["/AP"].get_object().values() if "/AP" in d else ():
+                a = a.get_object(); looks |= {id(x.get_object()) for x in (a.values() if isinstance(a, DictionaryObject) and not isinstance(a, StreamObject) else [a])}
+        for d in every:                                    # forms, patterns and annotations that no page draws by name
+            if isinstance(d, StreamObject) and id(d) not in self.seen and (d.get("/Subtype") == "/Form" or "/PatternType" in d or id(d) in looks): self.stream(d, d.get("/Resources"), State(called=True))
+            elif d.get("/Subtype") == "/Type3" and any(b"Tf" in p.get_object().get_data() for p in (d["/CharProcs"].get_object().values() if "/CharProcs" in d else ())): raise Unsupported("a Type 3 font that is drawn with other fonts")
         done = set()
         form = self.w._root_object.get("/AcroForm"); dr = self.font_dict(form.get_object().get("/DR")) if form is not None else None
         for key, f in self.fonts.items():
@@ -275,14 +277,14 @@ class Repair:
         seen = set() if seen is None else seen; r = res.get_object() if res is not None else None
         if r is None or id(r) in seen: return False
         seen.add(id(r))
+        if any("/Font" in g.get_object() and id(g.get_object()["/Font"].get_object()[0].get_object()) in self.fonts for g in self.names(r, "/ExtGState").values() if isinstance(g.get_object(), DictionaryObject)): return True
         return self.uses(r) or any(self.touches(x.get_object().get("/Resources"), seen) for x in self.names(r, "/XObject").values() if isinstance(x.get_object(), StreamObject))
 
     def stream(self, s, res, st):
         """Rewrite one content stream. Returns what the result depends on in the state it was called with: 1 for the font, 2 for the word spacing."""
         d = self.font_dict(res)
         if d is not None: self.dicts[id(d)] = d
-        fonts, xobj, gs = ({k: v.get_object() for k, v in self.names(res, n).items()} for n in ("/Font", "/XObject", "/ExtGState")); start = (st.font, st.size, st.tw); ours = any(id(f) in self.fonts for f in fonts.values())
-        if ours and any(f.get("/Subtype") == "/Type3" and "/Resources" not in f and any(b"Tf" in p.get_object().get_data() for p in f["/CharProcs"].get_object().values()) for f in fonts.values()): raise Unsupported("a Type 3 font that uses the fonts of the page")
+        fonts, xobj, gs = ({k: v.get_object() for k, v in self.names(res, n).items()} for n in ("/Font", "/XObject", "/ExtGState")); start = (st.font, st.size, st.tw)
         key = tuple(sorted((k, id(v)) for k, v in fonts.items() if id(v) in self.fonts)) + (() if "/Resources" in s else tuple(sorted((k, id(v)) for k, v in xobj.items())))
         if id(s) in self.seen:
             if self.seen[id(s)] is None: return 0      # a form that draws itself
@@ -298,7 +300,7 @@ class Repair:
                 if st.stack: st.font, st.size, st.tw, st.font_from_caller, st.tw_from_caller = st.stack.pop()
             elif v == b"Tf" and len(args) >= 2:
                 f = fonts.get(name_of(args[-2][1])) if args[-2][0] == "name" else None
-                if f is None and ours: raise Unsupported("a font name that is not in the font list")
+                if f is None: raise Unsupported("a font name that is not in the font list")
                 st.font, st.size, st.font_from_caller = id(f) if f is not None else None, number(args[-1]), False
             elif v == b"Tw" and args: st.tw, st.tw_from_caller = number(args[-1]), False
             elif v == b"gs" and args:
@@ -315,7 +317,7 @@ class Repair:
                 depends |= int(st.font_from_caller)
                 if st.font in self.fonts:
                     if any(x[0] == "string" and b" " in x[1] for x in args): depends |= 2*st.tw_from_caller
-                    if v == b"TJ": first = max((i for i, x in enumerate(args) if x[1] == b"["), default=0)
+                    if v == b"TJ": first = max((i for i, x in enumerate(args) if x[:2] == ("br", b"[")), default=0)
                     elif v == b'"': first = max(0, len(args)-3)
                     else: first = len(args)-1
                     new = self.show(self.fonts[st.font], v, args[first:], st)
@@ -396,15 +398,15 @@ def restore_names(o):
             else: restore_names(v)
 
 
-def type0_fonts(obj):
-    """Font dictionaries in this object, not following references: every object is visited on its own."""
+def inner(obj):
+    """The dictionaries in this object, not following references: every object is visited on its own."""
     if isinstance(obj, DictionaryObject):
-        if obj.get("/Subtype") == "/Type0" and "/DescendantFonts" in obj: yield obj
+        yield obj
         for k in obj:
-            if not isinstance(v := obj.raw_get(k), IndirectObject): yield from type0_fonts(v)
+            if not isinstance(v := obj.raw_get(k), IndirectObject): yield from inner(v)
     elif isinstance(obj, ArrayObject):
         for v in list.__iter__(obj):
-            if not isinstance(v, IndirectObject): yield from type0_fonts(v)
+            if not isinstance(v, IndirectObject): yield from inner(v)
 
 
 def needs_repair(font):
