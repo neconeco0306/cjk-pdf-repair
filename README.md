@@ -1,10 +1,10 @@
 # cjk-pdf-repair
 
-Makes the text of older Japanese, Chinese and Korean PDFs readable for programs that lose it.
+Makes the text of Japanese, Chinese and Korean PDFs readable for programs that lose it.
 
-Many such PDFs name a character map (`90ms-RKSJ-H`, `GBK-EUC-H`, `KSCms-UHC-H`, ...) but do not include it. A PDF reader without that map drops the text or returns other characters, usually without an error.
+Many such PDFs, old and new, name a character map (`90ms-RKSJ-H`, `GBK-EUC-H`, `KSCms-UHC-H`, ...) or a set of numbered glyphs (Adobe-Japan1), but do not say which characters they stand for. A PDF reader without the right tables drops the text or returns other characters, usually without an error.
 
-This tool rewrites the text in those PDFs so that no such map is needed.
+This tool rewrites the text in those PDFs so that no such table is needed.
 
 ```
 pip install -r requirements.txt
@@ -77,7 +77,7 @@ Written with an AI assistant (Claude).
 
 ## 日本語
 
-古い日本語・中国語・韓国語のPDFには、文字を読むための変換表の「名前」だけが書いてあり、表そのものが入っていない物があります。表を持っていない道具で読むと、**文字が黙って消えたり、別の字になったりします**。
+日本語・中国語・韓国語のPDFには、文字を読むための変換表の「名前」だけが書いてあり、表そのものが入っていない物があります。表を持っていない道具で読むと、**文字が黙って消えたり、別の字になったりします**。
 
 この道具は、表がなくても読める形に、PDFの中の文字を書き直します。見た目は変わりません。元のファイルはそのまま残し、直した物を別のファイルに書き出します。
 
