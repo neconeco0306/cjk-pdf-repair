@@ -1,5 +1,7 @@
 # cjk-pdf-repair
 
+> **Do not use this yet.** A test with 21 readers found that the repaired files work in pdf.js, unpdf, pdf-parse, Poppler and lopdf, but *stop* working in pypdf, pdfminer.six, pdfplumber and MarkItDown, which could read the originals. I am changing the method.
+
 Makes the text of older Japanese, Chinese and Korean PDFs readable for programs that lose it.
 
 Many such PDFs name a character map (`90ms-RKSJ-H`, `GBK-EUC-H`, `KSCms-UHC-H`, ...) but do not include it. A PDF reader without that map drops the text or returns other characters, usually without an error. [cjk-pdf-survival](https://github.com/neconeco0306/cjk-pdf-survival) shows which readers do this.
