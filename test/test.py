@@ -1,4 +1,4 @@
-import io, os, re, sys, unittest
+import io, os, re, sys, time, unittest, zlib
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(H))
 import cjk_pdf_repair as c
 from pypdf import PdfReader, PdfWriter
@@ -48,7 +48,7 @@ class T(unittest.TestCase):
         _, got, _ = fixed(pdf(b"BT /F1 10 Tf 5 Tw (" + J("合　計") + b") Tj ET")); self.assertNotIn(b"-500", got)   # not for the wide space
 
     def test_inline_image_and_comment_stay(self):
-        img = b"BI /W 2 /H 2 /BPC 8 /CS /G ID (\x81) Tj \xff EI"
+        img = b"BI /W 8 /H 1 /BPC 8 /CS /G ID (\x81) Tj \xff EI"
         _, got, m = fixed(pdf(b"% (note) Tj\n" + img + b" BT /F1 9 Tf (" + J("計") + b") Tj ET")); self.assertTrue(got.startswith(b"% (note) Tj\n" + img)); self.assertEqual(shown(got, m), ["計"])
 
     def test_forms(self):
@@ -62,6 +62,38 @@ class T(unittest.TestCase):
         src = pdf(b"BT /F1 9 Tf (" + J("計") + b")", more=[(b"", b"Tj (" + J("印") + b") Tj ET")]).getvalue().replace(b"/Contents 4 0 R", b"/Contents[4 0 R 6 0 R]")
         _, got, m = fixed(io.BytesIO(src)); self.assertEqual(shown(got, m), ["計", "印"])
 
+    def test_no_space_before_the_string(self):
+        _, got, m = fixed(pdf(b"BT 20 TL /F1 9 Tf 5 20 Td(" + J("計") + b")'(" + J("印") + b")'(" + J("合") + b")Tj ET")); self.assertEqual(shown(got, m), ["計", "印", "合"]); self.assertNotIn(b"TdT", got); self.assertNotIn(b"TJT", got)
+
+    def test_inline_images_whose_end_is_hard_to_find(self):
+        text = b" Q BT /F1 9 Tf (" + J("計") + b") Tj ET "; last = b"BI /W 4 /H 1 /BPC 8 /CS /G ID abcd\nEI"
+        for img in (b"BI /W 2 /H 2 /BPC 8 /CS /G /F /AHx ID 00112233>EI", b"BI /W 4 /H 1 /BPC 8 /CS /G ID abcdEI", b"BI /W 9 /H 1 /BPC 8 /CS /G ID \x81 EI (\xffab\nEI", b"BI /W 3 /H 3 /IM true ID a%(\nEI", b"BI /W 9 /H 1 /BPC 8 /CS /G /F /Fl ID " + zlib.compress(b" EI ( EI ") + b"EI",
+                    b"BI /W 4 /H 1 /BPC 8 /CS /G /F [/RL] ID \x03(EI \x80 EI"):
+            _, got, m = fixed(pdf(b"q " + img + text + last)); self.assertEqual(shown(got, m), ["計"], img)
+        with self.assertRaises(c.Unsupported): c.repair(pdf(b"BI /W 4 /H 1 /F /CCF ID ab EI cd EI" + text + last))
+
+    def test_one_form_in_two_states(self):
+        def two(form, content, extra=()): return pdf(content + b" BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[(b"/Type/XObject/Subtype/Form/BBox[0 0 9 9]", form), *extra], page=b"/XObject<</X 6 0 R/Y 7 0 R>>")
+        own = b"BT /F1 9 Tf (" + J("合 計") + b") Tj ET"; bare = b"BT (AB) Tj ET"; back = b"q /F1 9 Tf Q BT (AB) Tj ET"
+        for form, content in ((own, b"5 Tw /X Do 30 Tw /X Do"), (bare, b"/Z 20 Tf /X Do"), (back, b"/F1 20 Tf /X Do /F1 10 Tf 5 Tw /X Do")):
+            with self.assertRaises(c.Unsupported): c.repair(two(form, content))
+        with self.assertRaises(c.Unsupported): c.repair(two(b"/Y Do", b"/F1 20 Tf /X Do /F1 10 Tf /X Do", [(b"/Type/XObject/Subtype/Form/BBox[0 0 9 9]", bare)]))
+        for form, content in ((own, b"5 Tw /X Do /F1 3 Tf /X Do"), (own.replace(b" /F1", b" 1 Tw /F1"), b"5 Tw /X Do 9 Tw /X Do")): c.repair(two(form, content))      # these do not depend on the caller
+
+    def test_names_that_are_not_utf8(self):
+        src = pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj /F#82l 9 Tf (" + J("印") + b") Tj ET").getvalue().replace(b"/F1 5 0 R", b"/F1 5 0 R/F\x82l 5 0 R").replace(b"/BaseFont/MS-Gothic", b"/BaseFont/#82l#82r")
+        _, got, m = fixed(io.BytesIO(src)); self.assertEqual(shown(got, m), ["計", "印"]); dst = io.BytesIO(); self.assertEqual(c.repair(io.BytesIO(src), dst), {("ＭＳ", "90ms-RKSJ-H")}); self.assertIn(b"/#82l#82r", dst.getvalue()); self.assertIn(b"/F#82l ", dst.getvalue())
+
+    def test_control_characters_use_the_maps_own_glyph(self): self.assertEqual((c.cmap("90ms-RKSJ-H")[1][b"\t"], c.cmap("GBK-EUC-H")[1][b"\t"]), (231, 7716))
+
+    def test_two_characters_with_one_glyph(self):
+        _, got, m = fixed(pdf(b"BT /F1 9 Tf (\xfa\xd0\x8d\x56\x8d\x56) Tj ET")); self.assertEqual(shown(got, m), [b"\x8d\x56".decode("cp932")*3])      # the more frequent one
+
+    def test_hostile_to_unicode_is_quick(self):
+        t = time.time(); self.assertEqual(c.read_to_unicode(b"beginbfchar "*50000), {}); self.assertLess(time.time()-t, 2)
+        with self.assertRaises(c.Unsupported): c.read_to_unicode(b"beginbfrange " + b"<0000> <FFFF> <0000> "*64 + b"endbfrange")
+        self.assertEqual(c.read_to_unicode(b"beginbfchar <41> < > <42> <004> <43> <0043> endbfchar"), {b"C": b"\0C"})
+
     def test_existing_to_unicode_wins(self):
         tu = (b"", b"begincmap 1 begincodespacerange <00> <FFFF> endcodespacerange 1 beginbfchar <" + J("計").hex().encode() + b"> <0041> endbfchar endcmap"); src = pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[tu])
         src = io.BytesIO(src.getvalue().replace(b"/Encoding/90ms-RKSJ-H", b"/ToUnicode 6 0 R/Encoding/90ms-RKSJ-H")); _, got, m = fixed(src); self.assertEqual(shown(got, m), ["A"])
@@ -71,6 +103,10 @@ class T(unittest.TestCase):
         self.assertEqual(r.trailer["/Root"]["/AcroForm"]["/DR"]["/Font"]["/F1"]["/Encoding"], "/90ms-RKSJ-H")
 
     def test_refused(self):
+        with self.assertRaises(c.Unsupported): c.repair(pdf(b"BT /F1 9 Tf (A\x81 BC) Tj ET"))      # not valid Shift_JIS
+        t3 = b"<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[1 0 0 1 0 0]/CharProcs<</a 7 0 R>>/Encoding<</Differences[97/a]>>/FirstChar 97/LastChar 97/Widths[9]>>"
+        src = pdf(b"BT /F1 9 Tf (" + J("計") + b") Tj ET", more=[t3, (b"", b"BT /F1 9 Tf (" + J("計") + b") Tj ET")]).getvalue().replace(b"/F1 5 0 R", b"/F1 5 0 R/T 6 0 R")
+        with self.assertRaises(c.Unsupported): c.repair(io.BytesIO(src))
         w = PdfWriter(); w.add_blank_page(9, 9); w.encrypt("x", algorithm="RC4-128"); b = io.BytesIO(); w.write(b)
         with self.assertRaises(c.Unsupported): c.repair(b)
 
